@@ -1,0 +1,6 @@
+# Configuracion local del IDE: las variables de ejecucion (.idea/runConfigurations) llevan credenciales
+.idea/
+.run/
+
+# Colecciones de Postman
+postman/
