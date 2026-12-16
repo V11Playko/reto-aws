@@ -184,3 +184,77 @@ No tuve que tocar ECS ni la imagen. Entonces lo del paso 3 de la parte 2 va inte
 - La coleccion de postman pasa contra la url del api gateway.
 - `SELECT * FROM public.personas;` me muestra lo que guarde.
 - Si abro el dns del balanceador en el navegador no carga, o sea que solo se entra por el api gateway.
+
+## HU04 - Autenticacion con Cognito
+
+Hasta aca cualquiera que tuviera la url le podia pegar a la api. La idea de esta HU es que solo entre el que traiga un token valido. 
+No tuve que tocar codigo, el token lo revisa el api gateway antes de que la peticion llegue a spring
+
+El flujo es como el de iniciar sesion con google que hice hace tiempo:
+
+1. postman me abre el login de cognito
+2. pongo mi correo y mi clave
+3. cognito me devuelve al callback de postman con un code temporal
+4. postman cambia ese code + el client id + el client secret por un access token
+5. le pego a la api con `Authorization: Bearer <token>`
+6. el api gateway revisa el token, si esta bien pasa y si no me responde 401
+
+### Parte 1 - Cognito y sacar el token
+
+Para esta parte no hay que prender nada.
+
+1. En Cognito (us-east-1) cree un user pool:
+   - tipo traditional web application, que es la que trae client secret. **La de machine to machine no**, esa es cara
+   - de nombre `persona-postman`
+   - inicio de sesion con email y sin self registration
+   - return url: `https://oauth.pstmn.io/v1/callback`
+
+2. En el app client, en login pages, revise que estuviera:
+   - ese mismo callback
+   - solo authorization code grant
+   - scopes `openid` y `email`
+
+3. En Users cree mi usuario con el correo verificado y una clave temporal. La clave me la hace cambiar en el primer login.
+
+4. Anote 4 datos: el user pool id (overview), el client id y el client secret (app clients) y el domain (branding -> domain). El client secret no va en el repo.
+
+5. En postman, en Authorization -> OAuth 2.0, lo configure asi:
+   - grant type: authorization code
+   - callback url: `https://oauth.pstmn.io/v1/callback`, con authorize using browser marcado
+   - auth url: `<domain>/oauth2/authorize`
+   - access token url: `<domain>/oauth2/token`
+   - client id y client secret: los de cognito
+   - scope: `openid email`
+   - client authentication: send as basic auth header
+
+   Le di Get New Access Token, inicie sesion en el navegador y me devolvio a postman con el token.
+
+### Parte 2 - Ponerle el candado al api gateway
+
+Aca si hay que prender la RDS y poner el service en 1 tarea.
+
+1. En API Gateway -> `persona-api` -> Authorization -> Manage authorizers cree uno:
+   - tipo JWT
+   - nombre `cognito-auth`
+   - identity source: `$request.header.Authorization`
+   - issuer: `https://cognito-idp.us-east-1.amazonaws.com/<user pool id>`
+   - audience: el client id
+
+   Ojo que el issuer no es el domain que puse en postman. El domain es para hacer login y el issuer es para verificar quien firmo el token.
+
+2. En Attach authorizers to routes se lo puse a las dos rutas, el POST y el GET. Con solo crearlo no protege nada, hay que pegarselo a cada ruta.
+
+### Como se que funciona
+
+- GET sin token: 401
+- GET con un token inventado: 401
+- GET con mi token: 200 (o 404 si esa persona no existe)
+- POST sin token: 401
+- POST con mi token: 201
+
+### Cosas para acordarme
+
+- El token dura 1 hora. Si de un momento a otro me da 401 casi seguro se vencio, saco otro con Get New Access Token.
+- `redirect_mismatch`: el callback en cognito no esta identico al de postman
+- `invalid_scope`: falta marcar openid o email en el app client
+- `invalid_client`: copie mal el client secret
