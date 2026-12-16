@@ -258,3 +258,48 @@ Aca si hay que prender la RDS y poner el service en 1 tarea.
 - `redirect_mismatch`: el callback en cognito no esta identico al de postman
 - `invalid_scope`: falta marcar openid o email en el app client
 - `invalid_client`: copie mal el client secret
+
+## HU05 - Parameter Store y Secrets Manager
+
+Hasta aca tenia la clave de la base escrita en el task definition y la podia ver cualquiera que lo abriera. La idea es guardar los valores aparte y en el task definition dejar solo la direccion de donde estan, ECS los va a buscar cuando prende el contenedor.
+
+Lo normal (url, usuario, esquema) va en Parameter Store que es gratis, y la clave va en Secrets Manager que cobra 0.40 dolares al mes. Tampoco toque codigo porque spring ya leia las variables, le da igual quien se las ponga.
+
+### Lo que hice
+
+1. En Systems Manager -> Parameter Store cree tres parametros, standard y de tipo string:
+   - `/persona/url_base_datos`: la url jdbc de la rds
+   - `/persona/usuario_bd`: `postgres`
+   - `/persona/esquema_bd`: `public`
+
+2. En Secrets Manager cree `persona/db-password`, tipo other type of secret. En la pestana de texto no cifrado (plaintext) va **solo la clave**, sin llaves ni comillas.
+
+3. ECS por defecto no puede leer nada de eso, asi que en IAM al role `ecsTaskExecutionRole` le puse una inline policy `persona-leer-config` con:
+   - `ssm:GetParameters` sobre `parameter/persona/*`
+   - `secretsmanager:GetSecretValue` sobre `secret:persona/db-password-*`
+
+4. Cree una revision nueva del task definition y a las 4 variables les cambie el tipo de Value a ValueFrom, con el ARN de cada cosa:
+   - `DB_URL` -> `url_base_datos`
+   - `DB_USERNAME` -> `usuario_bd`
+   - `DB_SCHEMA` -> `esquema_bd`
+   - `DB_PASSWORD` -> el secreto
+
+5. Actualice el service con la revision nueva, force new deployment y el health check grace period en 300.
+
+### Cosas que me pasaron
+
+- `password authentication failed for user "postgres"`: la clave me habia quedado mal en el secreto. La edite desde texto no cifrado dejando solo la clave (si se edita desde clave-valor la guarda como json).
+- Spring arrancaba bien pero ECS mataba la tarea por los health checks. Se demora unos 45 segundos en prender y el target group necesitaba 5 checks buenos, uno cada 30 segundos. Lo deje en 2 checks buenos cada 15 segundos (3 malos para unhealthy, timeout 5) y el grace period en 300.
+- `Target is in an Availability Zone that is not enabled for the load balancer`: el service me prendia el contenedor en zonas que el balanceador no tenia marcadas. En `persona-alb-int` -> network mapping le marque todas las zonas. Como es interno no tiene ips publicas, asi que no me cobran mas por eso.
+- Cuando un despliegue falla ECS se devuelve solo a la revision anterior. Entonces que postman responda no quiere decir que haya quedado, hay que mirar que numero de revision esta corriendo. Y al reintentar hay que volver a escoger la revision nueva porque sale seleccionada la vieja.
+
+### Como se que funciona
+
+- El service dice que esta corriendo la revision nueva y el despliegue en realizado correctamente.
+- En el task definition ya no se ve la clave, solo ARNs.
+- En postman con token guarda y consulta, y sin token sigue dando 401.
+
+### Cosas para acordarme
+
+- ECS lee los valores solo cuando arranca el contenedor. Si cambio un parametro o la clave tengo que darle force new deployment.
+- Las revisiones viejas del task definition siguen teniendo la clave a la vista, por eso hay que hacerles deregister y despues delete.
