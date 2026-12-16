@@ -48,3 +48,139 @@ La idea de esta HU era dejar de guardar las personas en el postgres de mi pc y g
 - Si no me conecta, revisar primero que la RDS este encendida, que public access este en yes y que el security group tenga el 5432 abierto.
 - Cuando termino de trabajar le doy Stop temporarily para no gastar. AWS la vuelve a prender sola a los 7 dias.
 - Cuando acabe todo el reto tengo que borrar la RDS.
+
+## HU03 - Desplegar la api
+
+Esta es la mas larga, asi que la parti en 3 para no volverme loco: primero docker y ECR, despues ECS con el balanceador y al final el api gateway.
+
+Para no enredarme: la imagen de docker es una caja que trae java y mi jar, me guie de repos anteriores y aplique multi stage, 
+ECR es la bodega donde guardo esa caja y ECS es el que la saca de ahi y la prende.
+
+### Parte 1 - Docker y ECR
+
+1. Saque la rama `feature/hu03-desplegar-api`.
+
+2. El Dockerfile esta en `persona-service/deployment/Dockerfile` y tiene dos etapas: en la primera compila el proyecto y en la segunda solo deja java y el jar, asi la imagen no se lleva el codigo ni gradle. Tambien tengo un `.dockerignore` para que no meta carpetas que no necesita.
+
+3. Abri Docker Desktop y construi la imagen, parado en `persona-service`:
+
+   ```powershell
+   docker build --platform linux/amd64 --provenance=false -t persona-service -f deployment/Dockerfile .
+   ```
+
+4. Antes de subirla la probe en mi pc apuntando a la RDS (con la RDS prendida y la api de intellij apagada, porque usan el mismo puerto):
+
+   ```powershell
+   $env:DB_URL = "jdbc:postgresql://<endpoint de la rds>:5432/persona?sslmode=require"
+   $env:DB_USERNAME = "postgres"
+   $env:DB_PASSWORD = "<mi clave>"
+   $env:DB_SCHEMA = "public"
+   docker run --rm -p 8080:8080 -e DB_URL -e DB_USERNAME -e DB_PASSWORD -e DB_SCHEMA persona-service
+   ```
+
+   Corri postman contra eso para ver que guardara y consultara.
+
+5. Instale el aws cli con `winget install Amazon.AWSCLI`.
+
+6. En IAM cree un usuario `reto-cli`, sin acceso a la consola, con la politica `AmazonEC2ContainerRegistryPowerUser` que es la que deja subir imagenes a ECR. Le saque una access key y la configure en mi pc:
+
+   ```powershell
+   aws configure --profile reto
+   ```
+
+   Region `us-east-1` y formato `json`.
+
+7. En ECR cree un repositorio privado que se llama `persona-service`.
+
+8. Subi la imagen. Son 3 cosas: loguearme, ponerle a la imagen la direccion de ECR y hacerle push:
+
+   ```powershell
+   $ACCOUNT = aws sts get-caller-identity --query Account --output text --profile reto
+   $REGISTRY = "$ACCOUNT.dkr.ecr.us-east-1.amazonaws.com"
+
+   aws ecr get-login-password --region us-east-1 --profile reto | docker login --username AWS --password-stdin $REGISTRY
+   docker tag persona-service:latest "$REGISTRY/persona-service:latest"
+   docker push "$REGISTRY/persona-service:latest"
+   ```
+
+9. Me fui a ECR a revisar que saliera la imagen con el tag `latest`.
+
+Si cambio algo del codigo tengo que volver a hacer el build (paso 3) y el push (paso 8), porque lo que esta en ECR es una foto de como estaba la api cuando la construi.
+
+### Parte 2 - ECS y balanceador
+
+Lo que queda armado es esto: postman le pega al balanceador por el 80, el balanceador le pasa la peticion al contenedor por el 8080 y el contenedor guarda en la RDS. El balanceador lo necesito porque cada vez que ECS reinicia el contenedor le cambia la ip, y el balanceador si tiene una direccion fija.
+
+Antes de empezar, prender la RDS.
+
+1. Cree dos security groups en la VPC default:
+   - `persona-alb-sg`: HTTP 80 desde My IP, por ahora solo yo le pego al balanceador
+   - `persona-ecs-sg`: TCP 8080 desde `persona-alb-sg`, asi al contenedor solo le habla el balanceador
+
+2. Cree el target group `persona-tg`: tipo IP addresses (con Fargate tiene que ser ese), HTTP 8080 y health check en `/actuator/health`. No le registre ninguna ip, eso lo hace ECS solito.
+
+3. Cree el balanceador `persona-alb`: application load balancer, internet-facing, zonas `us-east-1a` y `us-east-1b` (con dos alcanza, cada zona que marco es otra ip publica que me cobran), security group `persona-alb-sg` y el listener 80 apuntando a `persona-tg`.
+
+4. En ECS cree el cluster `reto-devops` con Fargate.
+
+5. Cree el task definition `persona-service`, que es como la receta del contenedor:
+   - Fargate, Linux/X86_64, 0.5 vCPU y 1 GB
+   - role `ecsTaskExecutionRole`
+   - imagen: la `persona-service:latest` de ECR, puerto 8080
+   - variables: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` y `DB_SCHEMA` (por ahora van ahi a la vista, eso se arregla en la HU05)
+
+6. En el cluster cree el service `persona-service`, que es el que se encarga de que siempre haya un contenedor prendido:
+   - 1 tarea
+   - subnets solo las de `us-east-1a` y `us-east-1b`, las mismas del balanceador
+   - security group `persona-ecs-sg`
+   - public ip en ON, si no no puede bajar la imagen de ECR
+   - balanceador existente `persona-alb` con `persona-tg`
+   - health check grace period en 120, para darle tiempo a spring de arrancar
+
+7. Espere a que el target saliera healthy. Abri `http://<dns del balanceador>/actuator/health` y me salio UP. Despues en postman cambie el `base_url` a `http://<dns del balanceador>/api/v1` y corri la coleccion.
+
+Si algo falla:
+- la tarea no baja la imagen: revisar la public ip
+- prende y se muere: mirar los logs de la tarea, casi siempre es una variable mal o la RDS apagada
+- el target sale unhealthy: revisar el path del health check, el puerto 8080 y el security group del ecs
+- el target sale unused: la tarea cayo en una zona que no marque en el balanceador
+- se queda cargando en el navegador: me cambio la ip, volver a poner My IP en `persona-alb-sg`
+
+Para no gastar: service en 0 tareas y detener la RDS. El balanceador cobra aunque no lo use.
+
+### Parte 3 - API Gateway
+
+Al final queda asi: postman -> api gateway -> vpc link -> balanceador interno -> contenedor -> RDS. El vpc link es como un tunel para que el api gateway le pueda hablar al balanceador por dentro de mi red.
+
+1. Cree el security group `persona-vpclink-sg`, sin reglas de entrada y con la de salida que trae por defecto.
+
+2. En `persona-alb-sg` agregue una regla: HTTP 80 desde `persona-vpclink-sg`.
+
+3. En API Gateway cree el VPC link `persona-vpc-link`, con las subnets de `us-east-1a` y `us-east-1b` y el security group `persona-vpclink-sg`. Espere a que dijera Available.
+
+4. Cree una HTTP API (no REST) que se llama `persona-api`, con el stage `$default` y auto deploy.
+
+5. Le cree las dos rutas:
+   - `POST /api/v1/personas`
+   - `GET /api/v1/personas/{identificacion}`
+
+6. A la ruta del POST le cree una integracion de tipo private resource, apuntando al listener 80 del balanceador por el vpc link. A la del GET le puse esa misma integracion.
+
+7. El invoke url lo encontre en Deploy -> Stages -> `$default`. En postman puse de `base_url` esa url con `/api/v1` al final y corri la coleccion.
+
+### Algo que me paso
+
+El balanceador lo habia creado internet-facing y el api gateway me respondia `503 Service Unavailable`, aunque los security groups, el vpc link y las rutas estaban bien. Lo solucione creandolo de nuevo pero internal:
+
+- borre `persona-alb` (el target group no)
+- cree `persona-alb-int`, scheme internal, con las mismas zonas, el mismo `persona-alb-sg` y el mismo `persona-tg`
+- edite la integracion en el api gateway para que apuntara al balanceador nuevo
+- en `persona-alb-sg` deje solo la regla de `persona-vpclink-sg`, la de My IP ya no sirve
+
+No tuve que tocar ECS ni la imagen. Entonces lo del paso 3 de la parte 2 va internal desde el principio, y la prueba se hace por el api gateway porque al dns del balanceador ya no le puedo pegar desde mi pc.
+
+### Como se que funciona
+
+- La coleccion de postman pasa contra la url del api gateway.
+- `SELECT * FROM public.personas;` me muestra lo que guarde.
+- Si abro el dns del balanceador en el navegador no carga, o sea que solo se entra por el api gateway.
