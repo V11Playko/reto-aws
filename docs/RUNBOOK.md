@@ -303,3 +303,46 @@ Lo normal (url, usuario, esquema) va en Parameter Store que es gratis, y la clav
 
 - ECS lee los valores solo cuando arranca el contenedor. Si cambio un parametro o la clave tengo que darle force new deployment.
 - Las revisiones viejas del task definition siguen teniendo la clave a la vista, por eso hay que hacerles deregister y despues delete.
+
+## HU06 - Logs, trazas y alarmas
+
+La idea es poder ver que esta pasando con la api y que me avise al correo cuando algo ande mal, sin tener que estar mirando. Aca tampoco hice codigo.
+
+### Lo que hice
+
+1. Los logs de spring ya estaban, ECS los manda a CloudWatch en `/ecs/persona-service`.
+
+2. Las trazas de las peticiones las active en el api gateway, porque lo que llega sin token se rebota ahi y en spring nunca aparece:
+   - cree el grupo de registros `/apigw/persona-api` con retencion de 1 semana
+   - en `persona-api` -> Monitor -> Logging active el access logging del stage `$default`, con el ARN de ese grupo y este formato:
+
+   ```json
+   {"id":"$context.requestId","hora":"$context.requestTime","ip":"$context.identity.sourceIp","ruta":"$context.routeKey","status":"$context.status","error":"$context.authorizer.error"}
+   ```
+
+3. En SNS cree un tema estandar `persona-alertas` y le puse una suscripcion con mi correo. Hay que darle confirm subscription en el correo que llega porque o sino no llega nada.
+
+4. Cree dos alarmas en CloudWatch, las metricas estan en ApiGateway -> ApiId:
+
+   | alarma | metrica | salta con | para que |
+   |---|---|---|---|
+   | `persona-api-4xx-alarma` | `4xx` | 10 o mas en 1 minuto | alguien intentando entrar sin permiso |
+   | `persona-api-5xx-alarma` | `5xx` | 3 o mas en 1 minuto | la api esta caida |
+
+   Las dos con estadistica suma, los datos que faltan tratados como correctos y avisando a `persona-alertas`.
+
+### Algo que me paso
+
+Las alarmas no saltaban. En nombre de la metrica me habia quedado `persona-api-4xx`, que no existe, la metrica se llama `4xx` a secas (y la otra `5xx`). Como no le llegaban datos se quedaban en correcto. Hay que escoger la metrica de la lista.
+
+### Como se que funciona
+
+- Para la de 4xx le pego 30 veces sin token:
+
+  ```powershell
+  1..30 | ForEach-Object { curl.exe -s -o NUL -w "%{http_code}`n" https://<invoke url>/api/v1/personas/12345 }
+  ```
+
+- Para la de 5xx pongo el service en 0 tareas y le hago el GET con token unas 10 veces, me da 503. Tiene que ser con token, sin token me da 401 y cuenta como 4xx. Al terminar lo vuelvo a poner en 1.
+
+- En unos minutos cada alarma se pone en modo alarma y me llega el correo.
