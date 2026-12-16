@@ -48,3 +48,69 @@ La idea de esta HU era dejar de guardar las personas en el postgres de mi pc y g
 - Si no me conecta, revisar primero que la RDS este encendida, que public access este en yes y que el security group tenga el 5432 abierto.
 - Cuando termino de trabajar le doy Stop temporarily para no gastar. AWS la vuelve a prender sola a los 7 dias.
 - Cuando acabe todo el reto tengo que borrar la RDS.
+
+## HU03 - Desplegar la api
+
+Esta es la mas larga, asi que la parti en 3 para no volverme loco: primero docker y ECR, despues ECS con el balanceador y al final el api gateway.
+
+Para no enredarme: la imagen de docker es una caja que trae java y mi jar, me guie de repos anteriores y aplique multi stage, 
+ECR es la bodega donde guardo esa caja y ECS es el que la saca de ahi y la prende.
+
+### Parte 1 - Docker y ECR
+
+1. Saque la rama `feature/hu03-desplegar-api`.
+
+2. El Dockerfile esta en `persona-service/deployment/Dockerfile` y tiene dos etapas: en la primera compila el proyecto y en la segunda solo deja java y el jar, asi la imagen no se lleva el codigo ni gradle. Tambien tengo un `.dockerignore` para que no meta carpetas que no necesita.
+
+3. Abri Docker Desktop y construi la imagen, parado en `persona-service`:
+
+   ```powershell
+   docker build --platform linux/amd64 --provenance=false -t persona-service -f deployment/Dockerfile .
+   ```
+
+4. Antes de subirla la probe en mi pc apuntando a la RDS (con la RDS prendida y la api de intellij apagada, porque usan el mismo puerto):
+
+   ```powershell
+   $env:DB_URL = "jdbc:postgresql://<endpoint de la rds>:5432/persona?sslmode=require"
+   $env:DB_USERNAME = "postgres"
+   $env:DB_PASSWORD = "<mi clave>"
+   $env:DB_SCHEMA = "public"
+   docker run --rm -p 8080:8080 -e DB_URL -e DB_USERNAME -e DB_PASSWORD -e DB_SCHEMA persona-service
+   ```
+
+   Corri postman contra eso para ver que guardara y consultara.
+
+5. Instale el aws cli con `winget install Amazon.AWSCLI`.
+
+6. En IAM cree un usuario `reto-cli`, sin acceso a la consola, con la politica `AmazonEC2ContainerRegistryPowerUser` que es la que deja subir imagenes a ECR. Le saque una access key y la configure en mi pc:
+
+   ```powershell
+   aws configure --profile reto
+   ```
+
+   Region `us-east-1` y formato `json`.
+
+7. En ECR cree un repositorio privado que se llama `persona-service`.
+
+8. Subi la imagen. Son 3 cosas: loguearme, ponerle a la imagen la direccion de ECR y hacerle push:
+
+   ```powershell
+   $ACCOUNT = aws sts get-caller-identity --query Account --output text --profile reto
+   $REGISTRY = "$ACCOUNT.dkr.ecr.us-east-1.amazonaws.com"
+
+   aws ecr get-login-password --region us-east-1 --profile reto | docker login --username AWS --password-stdin $REGISTRY
+   docker tag persona-service:latest "$REGISTRY/persona-service:latest"
+   docker push "$REGISTRY/persona-service:latest"
+   ```
+
+9. Me fui a ECR a revisar que saliera la imagen con el tag `latest`.
+
+Si cambio algo del codigo tengo que volver a hacer el build (paso 3) y el push (paso 8), porque lo que esta en ECR es una foto de como estaba la api cuando la construi.
+
+### Parte 2 - ECS y balanceador
+
+Pendienteeee
+
+### Parte 3 - API Gateway
+
+One moment

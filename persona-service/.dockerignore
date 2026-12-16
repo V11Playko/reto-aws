@@ -1,0 +1,8 @@
+.gradle
+.idea
+.run
+.git
+build
+**/build
+build-cache
+*.md

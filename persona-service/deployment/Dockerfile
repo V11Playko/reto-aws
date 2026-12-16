@@ -1,11 +1,18 @@
-FROM eclipse-temurin:25-jdk-alpine
-# NOTE: If the Java base image already provides the user and its permissions, remove this line
+# Etapa 1: compila el proyecto y genera el jar
+FROM eclipse-temurin:25-jdk-alpine AS build
+WORKDIR /workspace
+COPY . .
+# gradlew puede venir con saltos de linea de Windows
+RUN sed -i 's/\r$//' gradlew \
+    && sh ./gradlew :app-service:bootJar -x test --no-daemon --no-configuration-cache
+
+# Etapa 2: solo Java para ejecutar y el jar, sin codigo fuente ni Gradle
+FROM eclipse-temurin:25-jre-alpine
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 WORKDIR /app
-COPY PersonaService.jar PersonaService.jar
-# NOTE: If the Java base image already provides the user and its permissions, remove this line
-RUN chown -R appuser:appgroup /app
-ENV JAVA_OPTS="-XX:+UseCompactObjectHeaders -XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom"
-# Replace with a non-root user to avoid running the container with excessive privileges
+COPY --from=build --chown=appuser:appgroup /workspace/applications/app-service/build/libs/PersonaService.jar app.jar
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError"
+# no se ejecuta como root
 USER appuser
-ENTRYPOINT [ "/bin/sh", "-c", "/opt/java/openjdk/bin/java $JAVA_OPTS  -jar /app/PersonaService.jar" ]
+EXPOSE 8080
+ENTRYPOINT ["/bin/sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
