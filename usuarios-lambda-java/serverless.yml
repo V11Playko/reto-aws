@@ -1,0 +1,40 @@
+service: usuarios-java
+frameworkVersion: "3"
+
+provider:
+  name: aws
+  runtime: java21
+  region: us-east-1
+  stage: dev
+  memorySize: 512
+  timeout: 20
+  logRetentionInDays: 7
+
+package:
+  artifact: build/distributions/usuarios-lambda-java.zip
+
+functions:
+  obtenerUsuarios:
+    handler: com.bootcamp.usuarios.handler.ObtenerUsuariosHandler
+    events:
+      - httpApi:
+          method: GET
+          path: /usuarios
+  crearUsuario:
+    handler: com.bootcamp.usuarios.handler.CrearUsuarioHandler
+    events:
+      - httpApi:
+          method: POST
+          path: /usuarios
+  actualizarUsuario:
+    handler: com.bootcamp.usuarios.handler.ActualizarUsuarioHandler
+    events:
+      - httpApi:
+          method: PUT
+          path: /usuarios/{id}
+  eliminarUsuario:
+    handler: com.bootcamp.usuarios.handler.EliminarUsuarioHandler
+    events:
+      - httpApi:
+          method: DELETE
+          path: /usuarios/{id}

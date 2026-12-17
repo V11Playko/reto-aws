@@ -346,3 +346,59 @@ Las alarmas no saltaban. En nombre de la metrica me habia quedado `persona-api-4
 - Para la de 5xx pongo el service en 0 tareas y le hago el GET con token unas 10 veces, me da 503. Tiene que ser con token, sin token me da 401 y cuenta como 4xx. Al terminar lo vuelvo a poner en 1.
 
 - En unos minutos cada alarma se pone en modo alarma y me llega el correo.
+
+## HU07 - Lambdas con Serverless
+
+Aca es un crud de usuarios (id, nombre y email) pero sin servidor, con lambdas. Una lambda es una funcion que AWS prende solo cuando le llega una peticion. Lo hice dos veces, una en noe y otra en java, cada una con su api gateway y sus 4 lambdas. Los usuarios van en memoria.
+
+El api gateway no lo cree yo a mano, lo crea serverless (use la v3). En el `serverless.yml` esta esto:
+
+```yaml
+crearUsuario:
+  handler: src/handlers/crearUsuario.handler
+  events:
+    - httpApi:
+        method: POST
+        path: /usuarios
+```
+
+El `httpApi` es el api gateway, `method` y `path` son la ruta y `handler` es el codigo que corre cuando llega esa ruta. Es lo mismo que hice por consola en la HU03 pero escrito en un archivo.
+
+Cuando le doy deploy, serverless traduce el yml a una plantilla de cloudformation, sube el codigo a un bucket de s3 y cloudformation crea las lambdas, el api, las rutas, los roles y los logs.
+
+### Lo que hice
+
+1. A mi usuario `reto-cli` le puse `AdministratorAccess` mientras desplegaba, porque solo tenia permisos de ECR. Al terminar se lo quito.
+
+2. Despliegue la de node, que no hay que compilar:
+
+   ```powershell
+   cd usuarios-lambda-node
+   npx serverless@3 deploy --aws-profile reto
+   ```
+
+3. La de java si hay que compilarla primero, porque a lambda se le manda un zip con las clases y las librerias. El gradle wrapper se lo copie a persona-service. Compila para java 21 (`options.release = 21`), que es el runtime de la lambda.
+
+   ```powershell
+   cd usuarios-lambda-java
+   .\gradlew buildZip
+   npx serverless@3 deploy --aws-profile reto
+   ```
+
+4. Cada deploy imprime la url de su api. Esa la pongo de `base_url` en la coleccion de postman, sin el `/usuarios`.
+
+### Como se que funciona
+
+- `GET /usuarios`: 200 con Ana y Luis
+- `POST /usuarios`: 201 con el usuario creado
+- `PUT /usuarios/1`: 200 con el usuario actualizado
+- `DELETE /usuarios/2`: 200 usuario eliminado
+
+Y en la consola se ven las dos apis en API Gateway, las 8 funciones en Lambda y todo lo que creo cada deploy en CloudFormation -> pestana recursos.
+
+### Cosas para acordarme
+
+- Si creo un usuario y despues hago el GET no sale. No esta danado: son 4 lambdas y cada una tiene su propia memoria, lo guardo la del POST y me responde la del GET. En la vida real esto iria en una base de datos, por ejemplo dynamodb.
+- La primera peticion se demora mas, es el cold start mientras AWS prende la lambda. En java se nota mas que en node.
+- Si cambio codigo vuelvo a dar deploy (y en java, antes el `buildZip`).
+- Para borrar todo lo que creo serverless: `npx serverless@3 remove --aws-profile reto` en cada carpeta. Para esto necesito los permisos otra vez.

@@ -1,0 +1,42 @@
+service: usuarios-node
+frameworkVersion: "3"
+
+provider:
+  name: aws
+  runtime: nodejs22.x
+  region: us-east-1
+  stage: dev
+  memorySize: 128
+  timeout: 10
+  logRetentionInDays: 7
+
+package:
+  patterns:
+    - "!**"
+    - "src/**"
+
+functions:
+  obtenerUsuarios:
+    handler: src/handlers/obtenerUsuarios.handler
+    events:
+      - httpApi:
+          method: GET
+          path: /usuarios
+  crearUsuario:
+    handler: src/handlers/crearUsuario.handler
+    events:
+      - httpApi:
+          method: POST
+          path: /usuarios
+  actualizarUsuario:
+    handler: src/handlers/actualizarUsuario.handler
+    events:
+      - httpApi:
+          method: PUT
+          path: /usuarios/{id}
+  eliminarUsuario:
+    handler: src/handlers/eliminarUsuario.handler
+    events:
+      - httpApi:
+          method: DELETE
+          path: /usuarios/{id}
