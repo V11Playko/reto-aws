@@ -1,4 +1,4 @@
-const { usuarios } = require("../memoria");
+const { actualizar } = require("../dynamo");
 const { Estado, Mensaje, responder, leerCuerpo, tieneTexto } = require("../http");
 
 exports.handler = async (event) => {
@@ -12,11 +12,10 @@ exports.handler = async (event) => {
   if (![nombre, email].every(tieneTexto)) {
     return responder(Estado.PETICION_INVALIDA, { message: Mensaje.CAMPOS_OBLIGATORIOS_ACTUALIZAR });
   }
-  if (!usuarios.has(id)) {
+  const usuario = { id, nombre, email };
+  if (!(await actualizar(usuario))) {
     return responder(Estado.NO_ENCONTRADO, { message: Mensaje.USUARIO_NO_EXISTE });
   }
 
-  const usuario = { id, nombre, email };
-  usuarios.set(id, usuario);
   return responder(Estado.OK, usuario);
 };

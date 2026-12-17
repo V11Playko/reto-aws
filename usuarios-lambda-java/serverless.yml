@@ -9,6 +9,17 @@ provider:
   memorySize: 512
   timeout: 20
   logRetentionInDays: 7
+  environment:
+    TABLA_USUARIOS: usuarios
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:Scan
+            - dynamodb:PutItem
+            - dynamodb:DeleteItem
+          Resource: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/usuarios
 
 package:
   artifact: build/distributions/usuarios-lambda-java.zip

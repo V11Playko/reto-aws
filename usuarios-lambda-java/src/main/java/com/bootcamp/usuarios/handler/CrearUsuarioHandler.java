@@ -7,7 +7,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import com.bootcamp.usuarios.model.Estado;
 import com.bootcamp.usuarios.model.Mensaje;
 import com.bootcamp.usuarios.model.Usuario;
-import com.bootcamp.usuarios.repository.UsuarioMemoria;
+import com.bootcamp.usuarios.repository.UsuarioDynamo;
 import com.bootcamp.usuarios.util.Http;
 
 public class CrearUsuarioHandler implements RequestHandler<APIGatewayV2HTTPEvent, APIGatewayV2HTTPResponse> {
@@ -22,7 +22,7 @@ public class CrearUsuarioHandler implements RequestHandler<APIGatewayV2HTTPEvent
                 || !Http.tieneTexto(usuario.getEmail())) {
             return Http.responder(Estado.PETICION_INVALIDA, Mensaje.CAMPOS_OBLIGATORIOS_CREAR);
         }
-        if (!UsuarioMemoria.crear(usuario)) {
+        if (!UsuarioDynamo.crear(usuario)) {
             return Http.responder(Estado.CONFLICTO, Mensaje.USUARIO_EXISTE);
         }
         return Http.responder(Estado.CREADO, usuario);

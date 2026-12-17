@@ -7,7 +7,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import com.bootcamp.usuarios.model.Estado;
 import com.bootcamp.usuarios.model.Mensaje;
 import com.bootcamp.usuarios.model.Usuario;
-import com.bootcamp.usuarios.repository.UsuarioMemoria;
+import com.bootcamp.usuarios.repository.UsuarioDynamo;
 import com.bootcamp.usuarios.util.Http;
 
 public class ActualizarUsuarioHandler implements RequestHandler<APIGatewayV2HTTPEvent, APIGatewayV2HTTPResponse> {
@@ -22,7 +22,7 @@ public class ActualizarUsuarioHandler implements RequestHandler<APIGatewayV2HTTP
         }
         // El id que manda es el de la ruta
         usuario.setId(event.getPathParameters().get("id"));
-        if (!UsuarioMemoria.actualizar(usuario)) {
+        if (!UsuarioDynamo.actualizar(usuario)) {
             return Http.responder(Estado.NO_ENCONTRADO, Mensaje.USUARIO_NO_EXISTE);
         }
         return Http.responder(Estado.OK, usuario);
