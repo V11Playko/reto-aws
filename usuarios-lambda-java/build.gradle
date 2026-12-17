@@ -1,0 +1,33 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.bootcamp'
+version = '1.0.0'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'com.amazonaws:aws-lambda-java-core:1.2.3'
+    implementation 'com.amazonaws:aws-lambda-java-events:3.14.0'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.18.2'
+}
+
+// Se compila para Java 21, que es el runtime de la lambda
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+// Lambda espera las clases en la raiz del zip y las dependencias en lib/
+tasks.register('buildZip', Zip) {
+    archiveFileName = 'usuarios-lambda-java.zip'
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    from tasks.named('compileJava')
+    from tasks.named('processResources')
+    into('lib') {
+        from configurations.runtimeClasspath
+    }
+}
