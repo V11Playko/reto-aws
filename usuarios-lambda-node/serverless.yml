@@ -9,6 +9,17 @@ provider:
   memorySize: 128
   timeout: 10
   logRetentionInDays: 7
+  environment:
+    TABLA_USUARIOS: usuarios
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:Scan
+            - dynamodb:PutItem
+            - dynamodb:DeleteItem
+          Resource: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/usuarios
 
 package:
   patterns:

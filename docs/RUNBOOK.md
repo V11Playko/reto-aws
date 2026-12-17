@@ -402,3 +402,47 @@ Y en la consola se ven las dos apis en API Gateway, las 8 funciones en Lambda y 
 - La primera peticion se demora mas, es el cold start mientras AWS prende la lambda. En java se nota mas que en node.
 - Si cambio codigo vuelvo a dar deploy (y en java, antes el `buildZip`).
 - Para borrar todo lo que creo serverless: `npx serverless@3 remove --aws-profile reto` en cada carpeta. Para esto necesito los permisos otra vez.
+
+## HU08 - DynamoDB
+
+Aca quite lo de guardar en memoria y conecte las lambdas a dynamo, las de node y las de java a la misma tabla. La HU parece que se contradice porque pide que sea accesible desde todo el mundo y tambien que sea privada, pero son dos momentos: primero la conecte abierta y despues la cerre.
+
+### Parte 1 - Conectarla
+
+1. En DynamoDB cree la tabla `usuarios` con clave de particion `id` de tipo cadena y lo demas por defecto. `nombre` y `email` no se crean, en dynamo solo se define la llave.
+
+2. En el codigo solo cambio la pieza que guardaba: `src/dynamo.js` en node y `UsuarioDynamo.java` en java. En node no hay que instalar el sdk, ya viene en lambda. En java si va en el `build.gradle`.
+
+3. En los dos `serverless.yml` puse el nombre de la tabla como variable de entorno y le di permiso al rol de las lambdas, solo sobre esa tabla:
+   - `dynamodb:Scan` para el GET
+   - `dynamodb:PutItem` para el POST y el PUT
+   - `dynamodb:DeleteItem` para el DELETE
+
+4. Volvi a desplegar los dos (en java primero el `buildZip`), las urls no cambian.
+
+### Parte 2 - Cerrarla
+
+En la tabla -> Permisos le puse una politica basada en recursos que le niega a todo el mundo leer, escribir y borrar datos, menos a los dos roles de las lambdas:
+
+- `Effect`: Deny
+- `Principal`: `*`
+- `Action`: GetItem, Query, Scan, PutItem, UpdateItem, DeleteItem, los de batch y los de PartiQL
+- `Condition`: `ArnNotEquals` en `aws:PrincipalArn` con `usuarios-node-dev-us-east-1-lambdaRole` y `usuarios-java-dev-us-east-1-lambdaRole`
+
+Ojo, no ponerle `dynamodb:*` en el action, porque ahi me niego tambien editar la politica y me quedo por fuera de la tabla.
+
+### Como se que funciona
+
+Antes de la politica:
+- creo un usuario con la api de node y me sale en el GET de la de java, es la misma tabla
+- desde mi pc `aws dynamodb scan --table-name usuarios --region us-east-1 --profile reto` me trae los usuarios
+
+Despues de la politica:
+- ese mismo scan me da `AccessDeniedException`, incluso con `reto-cli` que es administrador, porque un Deny le gana a cualquier Allow
+- en la consola, explorar elementos me sale acceso denegado
+- por postman siguen funcionando las dos apis
+
+### Cosas para acordarme
+
+- Si le cambio el rol a alguna lambda tengo que agregar el rol nuevo a la politica de la tabla, si no esa lambda deja de entrar.
+- Para ver o borrar datos a mano tengo que quitar la politica un momento.
