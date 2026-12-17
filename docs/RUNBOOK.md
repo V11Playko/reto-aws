@@ -521,3 +521,35 @@ Despues de cerrar:
 
 - Con la cola cerrada tampoco puedo redireccionar desde la dlq, porque eso es escribir en la cola principal. Si lo necesito quito la politica un momento.
 - Si no llega el correo, mirar en orden: que la suscripcion este confirmada, spam, los logs de enviarCorreos en CloudWatch y la dlq.
+
+## HU10 - DevOps, pipelines y Azure DevOps
+
+Esta es de teoria.
+
+DevOps es juntar al que hace el software con el que lo pone a funcionar, y automatizar lo que hay en el medio. No es una herramienta, es una forma de trabajar.
+
+Un pipeline son pasos que corren solos y en orden cuando subo codigo, si uno falla se detiene. En este reto lo hice pero a mano:
+
+| paso | lo que hice yo |
+|---|---|
+| 1. source | `git push` |
+| 2. build | `.\gradlew buildZip` |
+| 3. test | `.\gradlew test` |
+| 4. analisis | sonarlint |
+| 5. package | `docker build` |
+| 6. publish | `docker push` a ECR |
+| 7. deploy | actualizar el service en ECS |
+| 8. monitor | logs y alarmas de cloudwatch |
+
+Del 1 al 6 es CI (integracion continua) y el 7 es CD. Si queda listo pero una persona aprueba para que salga a produccion es continuous delivery, y si sale solo sin que nadie apruebe es continuous deployment.
+
+### Como se mapea una HU en Azure DevOps
+
+En Azure Boards va de grande a pequeno: epic -> feature -> user story -> tasks y bugs.
+
+1. Boards -> Work items y abro la HU
+2. En Assigned To me pongo yo
+3. El state va de New a Active cuando empiezo, Resolved cuando termino y Closed cuando me la aprueban
+4. En Iteration le pongo el sprint
+5. Le creo las tasks hijas con las horas
+6. En el commit pongo `AB#123` (con el numero de la HU) para que quede enlazado, asi es cuando el repo esta en github
