@@ -4,6 +4,7 @@ import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestHandler;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
+import com.bootcamp.usuarios.messaging.UsuarioCola;
 import com.bootcamp.usuarios.model.Estado;
 import com.bootcamp.usuarios.model.Mensaje;
 import com.bootcamp.usuarios.model.Usuario;
@@ -25,6 +26,7 @@ public class CrearUsuarioHandler implements RequestHandler<APIGatewayV2HTTPEvent
         if (!UsuarioDynamo.crear(usuario)) {
             return Http.responder(Estado.CONFLICTO, Mensaje.USUARIO_EXISTE);
         }
+        UsuarioCola.encolar(usuario);
         return Http.responder(Estado.CREADO, usuario);
     }
 }

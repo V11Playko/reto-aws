@@ -446,3 +446,78 @@ Despues de la politica:
 
 - Si le cambio el rol a alguna lambda tengo que agregar el rol nuevo a la politica de la tabla, si no esa lambda deja de entrar.
 - Para ver o borrar datos a mano tengo que quitar la politica un momento.
+
+## HU09 - Correos con SQS y SNS
+
+La idea es que cuando se crea un usuario me llegue un correo. El flujo queda asi:
+
+```
+postman -> crearUsuario -> dynamo
+                |
+               sqs  (la cola)
+                |
+          enviarCorreos  (la prende sqs cuando hay un mensaje)
+                |
+               sns -> mi correo
+```
+
+La cola esta en medio para que postman no tenga que esperar a que se mande el correo, y para que si el envio falla el mensaje no se pierda. Hay una cola para node y otra para java, y un solo tema de sns.
+
+### Parte 1 - Que llegue el correo
+
+1. En SQS cree `usuarios-node-cola` y `usuarios-java-cola`, estandar.
+
+2. En SNS cree el tema estandar `usuarios-correos` con una suscripcion a mi correo, y le di confirm subscription.
+
+3. Antes de desplegar, a la politica de la tabla le agregue los dos roles nuevos de crearUsuario (`usuarios-node-dev-crearUsuario` y `usuarios-java-dev-crearUsuario`), si no el POST se rompe.
+
+4. En el codigo, crearUsuario manda el usuario a la cola despues de guardarlo, y hay una lambda nueva `enviarCorreos` que lee el mensaje y publica en sns. En el `serverless.yml` el evento `sqs` es el que hace que la cola prenda la lambda.
+
+5. A esas dos lambdas les puse un rol propio en el `serverless.yml`. Por defecto serverless le da el mismo rol a todas, y ahi cualquiera podria entrar a la cola:
+   - crearUsuario: `dynamodb:PutItem` y `sqs:SendMessage`
+   - enviarCorreos: leer y borrar mensajes de su cola y `sns:Publish`
+
+6. Desplegue los dos (en java primero el `buildZip`).
+
+### Parte 2 - Dead letter queue
+
+Si un mensaje falla 3 veces se va a otra cola, asi no se queda reintentando y lo puedo revisar.
+
+1. Cree `usuarios-node-dlq` y `usuarios-java-dlq`, estandar, con retencion de 14 dias.
+2. En cada cola principal -> editar -> cola de mensajes fallidos le puse su dlq, con 3 recepciones maximas. Se configura en la principal, no en la dlq. No hubo que tocar codigo.
+
+Para probarla:
+- le agrego una `x` al final a la variable `TEMA_ARN` de enviarCorreos, para que falle
+- creo un usuario: da 201 igual, pero no llega el correo
+- en unos 3 minutos el mensaje aparece en la dlq
+- le quito la `x` y en la dlq le doy iniciar redireccionamiento de dlq, y me llega el correo que no habia llegado
+
+### Parte 3 - Cerrar la cola y el sns
+
+Lo mismo que hice con la tabla, politicas con `Deny` y `ArnNotEquals` sobre `aws:PrincipalArn`:
+
+| recurso | accion | quien puede |
+|---|---|---|
+| cada cola principal | `sqs:SendMessage` | solo el crearUsuario de esa tecnologia |
+| cada cola principal | `sqs:ReceiveMessage` y `sqs:DeleteMessage` | solo el enviarCorreos de esa tecnologia |
+| tema `usuarios-correos` | `sns:Publish` | solo los dos enviarCorreos |
+
+A las dlq no les puse politica porque esas las tengo que poder mirar yo.
+
+### Como se que funciona
+
+Antes de cerrar, desde mi pc podia hacer esto y me llegaban correos sin haber creado ningun usuario:
+
+```powershell
+aws sqs send-message --queue-url https://sqs.us-east-1.amazonaws.com/<cuenta>/usuarios-node-cola --message-body "{}" --region us-east-1 --profile reto
+aws sns publish --topic-arn arn:aws:sns:us-east-1:<cuenta>:usuarios-correos --message "hola, no soy la lambda" --region us-east-1 --profile reto
+```
+
+Despues de cerrar:
+- esos dos comandos me dan acceso denegado, aunque `reto-cli` sea administrador
+- por postman, crear un usuario en node o en java da 201 y me llega el correo
+
+### Cosas para acordarme
+
+- Con la cola cerrada tampoco puedo redireccionar desde la dlq, porque eso es escribir en la cola principal. Si lo necesito quito la politica un momento.
+- Si no llega el correo, mirar en orden: que la suscripcion este confirmada, spam, los logs de enviarCorreos en CloudWatch y la dlq.

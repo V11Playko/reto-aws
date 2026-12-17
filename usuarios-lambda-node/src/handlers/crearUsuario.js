@@ -1,4 +1,5 @@
 const { crear } = require("../dynamo");
+const { encolar } = require("../cola");
 const { Estado, Mensaje, responder, leerCuerpo, tieneTexto } = require("../http");
 
 exports.handler = async (event) => {
@@ -16,5 +17,6 @@ exports.handler = async (event) => {
     return responder(Estado.CONFLICTO, { message: Mensaje.USUARIO_EXISTE });
   }
 
+  await encolar(usuario);
   return responder(Estado.CREADO, usuario);
 };

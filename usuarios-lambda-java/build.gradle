@@ -14,10 +14,12 @@ dependencies {
     implementation 'com.amazonaws:aws-lambda-java-events:3.14.0'
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.18.2'
     implementation platform('software.amazon.awssdk:bom:2.31.0')
-    implementation('software.amazon.awssdk:dynamodb') {
-        // Se usa el cliente http del JDK, los otros dos solo engordan el zip
-        exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
-        exclude group: 'software.amazon.awssdk', module: 'apache-client'
+    ['dynamodb', 'sqs', 'sns'].each { servicio ->
+        implementation("software.amazon.awssdk:${servicio}") {
+            // Se usa el cliente http del JDK, los otros dos solo engordan el zip
+            exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+            exclude group: 'software.amazon.awssdk', module: 'apache-client'
+        }
     }
     implementation 'software.amazon.awssdk:url-connection-client'
 }
