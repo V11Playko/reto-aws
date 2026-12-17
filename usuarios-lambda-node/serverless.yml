@@ -35,6 +35,9 @@ functions:
           path: /usuarios
   crearUsuario:
     handler: src/handlers/crearUsuario.handler
+    role: CrearUsuarioRole
+    environment:
+      COLA_URL: https://sqs.${aws:region}.amazonaws.com/${aws:accountId}/usuarios-node-cola
     events:
       - httpApi:
           method: POST
@@ -51,3 +54,67 @@ functions:
       - httpApi:
           method: DELETE
           path: /usuarios/{id}
+  enviarCorreos:
+    handler: src/handlers/enviarCorreos.handler
+    role: EnviarCorreosRole
+    environment:
+      TEMA_ARN: arn:aws:sns:${aws:region}:${aws:accountId}:usuarios-correos
+    events:
+      - sqs:
+          arn: arn:aws:sqs:${aws:region}:${aws:accountId}:usuarios-node-cola
+          batchSize: 1
+
+# Roles propios: el de arriba lo comparten las demas lambdas y no debe tocar ni la cola ni el SNS
+resources:
+  Resources:
+    CrearUsuarioRole:
+      Type: AWS::IAM::Role
+      Properties:
+        RoleName: ${self:service}-${sls:stage}-crearUsuario
+        AssumeRolePolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: lambda.amazonaws.com
+              Action: sts:AssumeRole
+        ManagedPolicyArns:
+          - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        Policies:
+          - PolicyName: crearUsuario
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: dynamodb:PutItem
+                  Resource: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/usuarios
+                - Effect: Allow
+                  Action: sqs:SendMessage
+                  Resource: arn:aws:sqs:${aws:region}:${aws:accountId}:usuarios-node-cola
+    EnviarCorreosRole:
+      Type: AWS::IAM::Role
+      Properties:
+        RoleName: ${self:service}-${sls:stage}-enviarCorreos
+        AssumeRolePolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: lambda.amazonaws.com
+              Action: sts:AssumeRole
+        ManagedPolicyArns:
+          - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        Policies:
+          - PolicyName: enviarCorreos
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - sqs:ReceiveMessage
+                    - sqs:DeleteMessage
+                    - sqs:GetQueueAttributes
+                  Resource: arn:aws:sqs:${aws:region}:${aws:accountId}:usuarios-node-cola
+                - Effect: Allow
+                  Action: sns:Publish
+                  Resource: arn:aws:sns:${aws:region}:${aws:accountId}:usuarios-correos
