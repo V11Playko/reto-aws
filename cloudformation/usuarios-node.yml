@@ -1,0 +1,318 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Lambdas de node con api, cola y roles (HU07 y HU09 sin serverless). Necesita primero el stack base
+
+Resources:
+  # ---------- Roles ----------
+  # Rol compartido por obtener, actualizar y eliminar
+  RolLambda:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: usuarios-cf-node-lambda
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: dynamo
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Scan
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                Resource: !ImportValue usuarios-cf-tabla-arn
+
+  RolCrear:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: usuarios-cf-node-crear
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: crearUsuario
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: dynamodb:PutItem
+                Resource: !ImportValue usuarios-cf-tabla-arn
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt Cola.Arn
+
+  RolCorreos:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: usuarios-cf-node-correos
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: enviarCorreos
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt Cola.Arn
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !ImportValue usuarios-cf-tema-arn
+
+  # ---------- Colas ----------
+  ColaFallidos:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: usuarios-cf-node-dlq
+      MessageRetentionPeriod: 1209600
+
+  Cola:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: usuarios-cf-node-cola
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ColaFallidos.Arn
+        maxReceiveCount: 3
+
+  # Como en la HU09: solo crear manda y solo enviarCorreos lee y borra. La dlq queda sin politica
+  PoliticaCola:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref Cola
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: SoloCrearEnvia
+            Effect: Deny
+            Principal: "*"
+            Action: sqs:SendMessage
+            Resource: !GetAtt Cola.Arn
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn: !GetAtt RolCrear.Arn
+          - Sid: SoloCorreosLee
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - sqs:ReceiveMessage
+              - sqs:DeleteMessage
+            Resource: !GetAtt Cola.Arn
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn: !GetAtt RolCorreos.Arn
+
+  # ---------- Funciones ----------
+  # El Code apunta a la carpeta, aws cloudformation package la zipea y la sube a s3
+  FnObtener:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: usuarios-cf-node-obtener
+      Runtime: nodejs22.x
+      Handler: handlers/obtenerUsuarios.handler
+      Role: !GetAtt RolLambda.Arn
+      MemorySize: 128
+      Timeout: 10
+      Code: ../usuarios-lambda-node/src
+      Environment:
+        Variables:
+          TABLA_USUARIOS: !ImportValue usuarios-cf-tabla-nombre
+
+  FnCrear:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: usuarios-cf-node-crear
+      Runtime: nodejs22.x
+      Handler: handlers/crearUsuario.handler
+      Role: !GetAtt RolCrear.Arn
+      MemorySize: 128
+      Timeout: 10
+      Code: ../usuarios-lambda-node/src
+      Environment:
+        Variables:
+          TABLA_USUARIOS: !ImportValue usuarios-cf-tabla-nombre
+          COLA_URL: !Ref Cola
+
+  FnActualizar:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: usuarios-cf-node-actualizar
+      Runtime: nodejs22.x
+      Handler: handlers/actualizarUsuario.handler
+      Role: !GetAtt RolLambda.Arn
+      MemorySize: 128
+      Timeout: 10
+      Code: ../usuarios-lambda-node/src
+      Environment:
+        Variables:
+          TABLA_USUARIOS: !ImportValue usuarios-cf-tabla-nombre
+
+  FnEliminar:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: usuarios-cf-node-eliminar
+      Runtime: nodejs22.x
+      Handler: handlers/eliminarUsuario.handler
+      Role: !GetAtt RolLambda.Arn
+      MemorySize: 128
+      Timeout: 10
+      Code: ../usuarios-lambda-node/src
+      Environment:
+        Variables:
+          TABLA_USUARIOS: !ImportValue usuarios-cf-tabla-nombre
+
+  FnCorreos:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: usuarios-cf-node-correos
+      Runtime: nodejs22.x
+      Handler: handlers/enviarCorreos.handler
+      Role: !GetAtt RolCorreos.Arn
+      MemorySize: 128
+      Timeout: 10
+      Code: ../usuarios-lambda-node/src
+      Environment:
+        Variables:
+          TEMA_ARN: !ImportValue usuarios-cf-tema-arn
+
+  # Esto es lo que hace que la cola prenda la lambda
+  ColaPrendeCorreos:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt Cola.Arn
+      FunctionName: !Ref FnCorreos
+      BatchSize: 1
+
+  # ---------- Api ----------
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: usuarios-cf-node
+      ProtocolType: HTTP
+
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+
+  IntObtener:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt FnObtener.Arn
+      PayloadFormatVersion: "2.0"
+
+  IntCrear:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt FnCrear.Arn
+      PayloadFormatVersion: "2.0"
+
+  IntActualizar:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt FnActualizar.Arn
+      PayloadFormatVersion: "2.0"
+
+  IntEliminar:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt FnEliminar.Arn
+      PayloadFormatVersion: "2.0"
+
+  RutaObtener:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /usuarios
+      Target: !Sub integrations/${IntObtener}
+
+  RutaCrear:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /usuarios
+      Target: !Sub integrations/${IntCrear}
+
+  RutaActualizar:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: PUT /usuarios/{id}
+      Target: !Sub integrations/${IntActualizar}
+
+  RutaEliminar:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: DELETE /usuarios/{id}
+      Target: !Sub integrations/${IntEliminar}
+
+  # Permiso para que el api gateway pueda invocar cada lambda
+  PermisoObtener:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref FnObtener
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*
+
+  PermisoCrear:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref FnCrear
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*
+
+  PermisoActualizar:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref FnActualizar
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*
+
+  PermisoEliminar:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref FnEliminar
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*
+
+Outputs:
+  UrlApi:
+    Value: !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com

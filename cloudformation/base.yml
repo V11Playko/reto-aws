@@ -1,0 +1,96 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Tabla de dynamo y tema de sns que comparten las lambdas de node y java (HU08 y HU09)
+
+Parameters:
+  CorreoDestino:
+    Type: String
+    Description: Correo que recibe los avisos de usuario creado
+
+# Los nombres llevan -cf para no chocar con lo que ya cree a mano y con serverless
+Resources:
+  TablaUsuarios:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: usuarios-cf
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      # Misma politica de la HU08. El arn va armado a mano porque la tabla no se puede referenciar a si misma
+      ResourcePolicy:
+        PolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Sid: SoloLasLambdas
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:BatchGetItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:PartiQLSelect
+                - dynamodb:PartiQLInsert
+                - dynamodb:PartiQLUpdate
+                - dynamodb:PartiQLDelete
+              Resource: !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/usuarios-cf
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub arn:aws:iam::${AWS::AccountId}:role/usuarios-cf-node-lambda
+                    - !Sub arn:aws:iam::${AWS::AccountId}:role/usuarios-cf-node-crear
+                    - !Sub arn:aws:iam::${AWS::AccountId}:role/usuarios-cf-java-lambda
+                    - !Sub arn:aws:iam::${AWS::AccountId}:role/usuarios-cf-java-crear
+
+  TemaCorreos:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: usuarios-cf-correos
+
+  SuscripcionCorreo:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref TemaCorreos
+      Protocol: email
+      Endpoint: !Ref CorreoDestino
+
+  PoliticaTema:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref TemaCorreos
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: SoloEnviarCorreos
+            Effect: Deny
+            Principal: "*"
+            Action: sns:Publish
+            Resource: !Ref TemaCorreos
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !Sub arn:aws:iam::${AWS::AccountId}:role/usuarios-cf-node-correos
+                  - !Sub arn:aws:iam::${AWS::AccountId}:role/usuarios-cf-java-correos
+
+# Los otros dos templates leen estos valores con ImportValue
+Outputs:
+  TablaNombre:
+    Value: !Ref TablaUsuarios
+    Export:
+      Name: usuarios-cf-tabla-nombre
+  TablaArn:
+    Value: !GetAtt TablaUsuarios.Arn
+    Export:
+      Name: usuarios-cf-tabla-arn
+  TemaArn:
+    Value: !Ref TemaCorreos
+    Export:
+      Name: usuarios-cf-tema-arn
