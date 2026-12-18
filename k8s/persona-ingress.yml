@@ -1,0 +1,16 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: persona-ingress
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /api/v1/personas
+            pathType: Prefix
+            backend:
+              service:
+                name: persona-service
+                port:
+                  number: 8080
