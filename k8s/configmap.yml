@@ -1,0 +1,8 @@
+# Configuracion que no es secreta
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: persona-config
+data:
+  DB_URL: jdbc:postgresql://postgres:5432/persona
+  DB_SCHEMA: public

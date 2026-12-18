@@ -1,0 +1,33 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: persona-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: persona-service
+  template:
+    metadata:
+      labels:
+        app: persona-service
+    spec:
+      containers:
+        - name: persona-service
+          image: persona-service:latest
+          # La imagen se carga desde el pc, que no la busque en internet
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: persona-config
+            - secretRef:
+                name: persona-secret
+          # Hasta que esto responda no le llegan peticiones
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10

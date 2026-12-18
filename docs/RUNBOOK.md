@@ -553,3 +553,56 @@ En Azure Boards va de grande a pequeno: epic -> feature -> user story -> tasks y
 4. En Iteration le pongo el sprint
 5. Le creo las tasks hijas con las horas
 6. En el commit pongo `AB#123` (con el numero de la HU) para que quede enlazado, asi es cuando el repo esta en github
+
+## HU11 - Kubernetes con minikube
+
+Kubernetes (k8s) es lo que se encarga de tener mis contenedores corriendo y de volver a levantarlos si se caen. Es lo mismo que hice con ECS pero en mi pc. Minikube es un cluster de k8s chiquito para practicar, y `kubectl` es el comando para hablarle.
+
+Lo que aprendi y su equivalente en lo que ya habia hecho en aws:
+
+| k8s | que es | en aws fue |
+|---|---|---|
+| Pod | mi contenedor corriendo | la tarea de ECS |
+| Deployment | "quiero siempre 1 pod de esto" | el service de ECS con tareas deseadas 1 |
+| Service | direccion fija para llegarle a los pods | el balanceador interno |
+| ConfigMap | variables normales | parameter store |
+| Secret | variables secretas | secrets manager |
+| Ingress | la puerta de entrada, decide a donde va cada ruta | el api gateway |
+
+Los yml estan en la carpeta `k8s/`: `configmap.yml`, `postgres.yml`, `persona-deployment.yml`, `persona-service.yml` y `persona-ingress.yml`.
+
+### Parte 1: levantar la api
+
+1. Abri docker desktop y puse `minikube start`. Con `kubectl get nodes` verifique que saliera `minikube Ready`. La primera vez no lo habia abierto y me salio "connection refused", era solo eso.
+2. Minikube no ve las imagenes de mi docker, hay que pasarselas: `minikube image load persona-service:latest`. Si no existe se construye antes con `docker build -t persona-service -f persona-service/deployment/Dockerfile persona-service`.
+3. El secret lo cree por comando y no en un yml para que la clave no se suba a github: `kubectl create secret generic persona-secret --from-literal=DB_USERNAME=postgres --from-literal='DB_PASSWORD=local123'`. Las comillas simples son por el `$` en powershell.
+4. `kubectl apply -f k8s/configmap.yml`
+5. `kubectl apply -f k8s/postgres.yml` y `kubectl wait --for=condition=ready pod -l app=postgres --timeout=180s` para esperar a que la base este lista antes de la api
+6. `kubectl apply -f k8s/persona-deployment.yml` y `kubectl apply -f k8s/persona-service.yml`
+7. `kubectl get pods` hasta que el de persona-service diga `1/1 Running`
+8. `kubectl port-forward service/persona-service 8080:8080` y desde postman con `base_url` en `http://localhost:8080/api/v1` (sin token) guarde y consulte una persona
+
+### Prueba: borrar un pod
+
+Con `kubectl delete pod -l app=persona-service` borre el pod a proposito. El deployment creo otro solo con otro nombre, y los datos seguian porque estan en el pod de postgres, no en el de la api.
+
+### Parte 2: ingress
+
+1. `minikube addons enable ingress` y espere a que `kubectl get pods -n ingress-nginx` mostrara el controller en `1/1 Running`
+2. `kubectl apply -f k8s/persona-ingress.yml`
+3. En otra terminal `minikube tunnel` y la deje abierta
+4. En postman con `base_url` en `http://localhost/api/v1` (sin el 8080) funciona
+
+### Como ver los logs
+
+- `kubectl logs deployment/persona-service --tail=50` los ultimos 50
+- `kubectl logs -f deployment/persona-service` en vivo, se sale con ctrl + c
+- `kubectl describe pod -l app=persona-service` muestra los eventos del pod, es lo primero que miro si no arranca
+- `kubectl get all` para ver todo lo que hay
+
+Errores que me pueden salir:
+- `ErrImageNeverPull`: falta el `minikube image load`
+- `CreateContainerConfigError`: falta el secret o el configmap
+- `CrashLoopBackOff`: miro los logs, casi siempre es que no conecta a la base
+
+Al terminar `minikube stop` para no gastar memoria.
