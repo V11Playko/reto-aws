@@ -606,3 +606,56 @@ Errores que me pueden salir:
 - `CrashLoopBackOff`: miro los logs, casi siempre es que no conecta a la base
 
 Al terminar `minikube stop` para no gastar memoria.
+
+## HU12 - CloudFormation sin serverless
+
+Aca hice con CloudFormation lo mismo que antes hacia serverless y lo que cree a mano en la consola: la tabla de dynamo, las colas y el sns, las lambdas y el api. Serverless por debajo tambien genera un template de cloudformation, la diferencia es que ahora lo escribo yo y lo despliego con el aws cli.
+
+Los templates estan en `cloudformation/`.
+
+### Como los separe
+
+Hice tres stacks, no uno:
+
+| stack | template | que tiene |
+|---|---|---|
+| `usuarios-cf-base` | `base.yml` | la tabla `usuarios-cf` con su politica Deny, el tema sns y la suscripcion a mi correo |
+| `usuarios-cf-node` | `usuarios-node.yml` | 3 roles, cola y dlq con su politica, las 5 lambdas, el evento sqs y el api |
+| `usuarios-cf-java` | `usuarios-java.yml` | lo mismo pero con java |
+
+La razon es que la tabla y el tema los usan node y java a la vez. Si fueran de un stack de node, borrar ese stack se llevaria la tabla de java. Los de node y java no se tocan entre si, asi puedo borrar uno sin dañar el otro. El base exporta el nombre y el arn de la tabla y el arn del tema, y los otros dos los leen con `ImportValue`. Por eso el base va primero.
+
+Todo lo nuevo lleva `-cf` en el nombre (`usuarios-cf`, `usuarios-cf-node-cola`...) para no chocar con lo que ya tenia de serverless y de la consola, y no tuve que borrar nada.
+
+### Pasos que hice
+
+1. Le di `AdministratorAccess` a `reto-cli` de forma temporal, porque crear roles y stacks necesita mas permisos que los de ECR.
+2. Valide el base: `aws cloudformation validate-template --template-body file://cloudformation/base.yml --profile reto --region us-east-1`
+3. Cree un bucket de s3 para el codigo de las lambdas: `aws s3 mb s3://reto-aws-cf-<cuenta> --profile reto --region us-east-1`
+4. Desplegue el base pasando mi correo como parametro (no lo deje escrito en el template): `aws cloudformation deploy --template-file cloudformation/base.yml --stack-name usuarios-cf-base --parameter-overrides CorreoDestino=<mi correo> --profile reto --region us-east-1`. Me llego un correo de aws y confirme la suscripcion.
+5. Node: `aws cloudformation package` (zipea `src` y lo sube a s3, y deja un template con la ruta cambiada) y despues `aws cloudformation deploy` con `--capabilities CAPABILITY_NAMED_IAM`, porque crea roles con nombre propio.
+6. Java: primero `.\gradlew buildZip` y luego el mismo package y deploy.
+7. Saque la url de cada api con `aws cloudformation describe-stacks --stack-name usuarios-cf-node --query "Stacks[0].Outputs"` (y lo mismo con java).
+
+### Que equivale a que
+
+| lo que hacia antes | en el template |
+|---|---|
+| tabla en la consola | `AWS::DynamoDB::Table` con `ResourcePolicy` |
+| cola, dlq y su politica | `AWS::SQS::Queue` con `RedrivePolicy`, y `AWS::SQS::QueuePolicy` |
+| tema y suscripcion | `AWS::SNS::Topic`, `AWS::SNS::Subscription`, `AWS::SNS::TopicPolicy` |
+| los roles propios del serverless.yml | `AWS::IAM::Role` |
+| `functions:` del serverless.yml | `AWS::Lambda::Function` |
+| el evento `sqs:` | `AWS::Lambda::EventSourceMapping` |
+| el evento `httpApi:` | `AWS::ApiGatewayV2::Api`, `Stage`, `Integration`, `Route` y `AWS::Lambda::Permission` |
+
+Esta ultima fila es la que serverless hacia solo y yo no veia: hay que crear la integracion, la ruta y ademas darle permiso al api gateway para invocar la lambda, si no da 500.
+
+### Como se que funciona
+
+- Los tres stacks quedaron en `CREATE_COMPLETE` y en la pestaña Resources se ve el orden en que los creo
+- Por postman, crear, listar, actualizar y eliminar en las dos apis nuevas
+- Al crear un usuario me llega el correo
+- `aws dynamodb scan --table-name usuarios-cf --region us-east-1 --profile reto` me da `AccessDeniedException`, igual que en la HU08
+
+#
